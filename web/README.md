@@ -41,7 +41,7 @@ loops, within the same 5% distance and no-repeat limits.
 
 | Service | Used for | What it receives |
 | --- | --- | --- |
-| Overpass (overpass-api.de, then private.coffee) | Paths and green areas | The start, or the middle of a drawn route |
+| Overpass (both overpass-api.de machines, then private.coffee) | Paths and green areas | The start, or the middle of a drawn route |
 | OpenFreeMap | Map tiles | The area on screen |
 | Photon | Place search | The search text and a position rounded to 0.1° |
 

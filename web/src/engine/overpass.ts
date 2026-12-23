@@ -3,8 +3,22 @@ import type { Extract, LL } from './types.ts';
 import { RouteError } from './types.ts';
 import { toExtract, type OsmElement } from './extract.ts';
 
-const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-const TIMEOUT_MS = 60_000;
+/**
+ * overpass-api.de sends each request to one of two machines, z or lz4, and
+ * either can be full while the other is idle. Naming them gives real fallbacks.
+ */
+const SERVERS = ['https://z.overpass-api.de', 'https://lz4.overpass-api.de', 'https://overpass.private.coffee'];
+
+export const TIMING = {
+  /** Ask the next server too when one has sent nothing for this long. */
+  hedge: 7000,
+  /** Give up on a server that never starts answering… */
+  first: 60_000,
+  /** …or that stops part-way. A slow download that keeps moving is left alone. */
+  stall: 20_000,
+  /** Pause before trying everyone a second time. */
+  retry: 4000,
+};
 
 /**
  * How far from the start a loop could reach. Half the distance is the hard
@@ -20,36 +34,106 @@ export function query([lat, lon]: LL, radius: number): string {
     + `way[highway~"^(footway|pedestrian|path|steps|cycleway|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|service|living_street)$"]${near};);out geom;`;
 }
 
-async function read(response: Response, onBytes: (n: number) => void): Promise<string> {
-  if (!response.body) return response.text();
-  const reader = response.body.getReader(), decoder = new TextDecoder();
-  let text = '', bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    bytes += value.length;
-    text += decoder.decode(value, { stream: true });
-    onBytes(bytes);
-  }
+type Reason = 'busy' | 'slow' | 'broken' | 'unreachable';
+const REASONS: Record<Reason, string> = {
+  busy: 'The free OpenStreetMap servers are full right now. Try again in a minute.',
+  slow: 'The map servers are answering too slowly right now. Try again in a minute, or choose a shorter distance.',
+  broken: 'The map servers have a fault right now. Try again in a few minutes.',
+  unreachable: 'The map servers could not be reached. Check your connection and try again.',
+};
+class Failed extends Error {
+  reason: Reason;
+  constructor(reason: Reason) { super(reason); this.reason = reason; }
+}
+
+/** One request to one server. Reports bytes as they arrive. */
+async function ask(server: string, body: string, abort: AbortController, onBytes: (n: number) => void): Promise<OsmElement[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined, slow = false;
+  const allow = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => { slow = true; abort.abort(); }, ms); };
+  try {
+    allow(TIMING.first);
+    const response = await fetch(`${server}/api/interpreter`, { method: 'POST', body: new URLSearchParams({ data: body }), signal: abort.signal });
+    if (!response.ok) throw new Failed([429, 502, 503, 504].includes(response.status) ? 'busy' : 'broken');
+    const decoder = new TextDecoder();
+    let text = '';
+    if (response.body) {
+      const reader = response.body.getReader();
+      for (let bytes = 0; ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        allow(TIMING.stall);
+        text += decoder.decode(value, { stream: true });
+        onBytes((bytes += value.length));
+      }
+      text += decoder.decode();
+    } else text = await response.text();
+    // A server in trouble can answer "200 OK" with an HTML page, or with a
+    // partial map and a remark. Neither may pass for a map.
+    let data: { remark?: string; elements?: OsmElement[] };
+    try { data = JSON.parse(text); } catch { throw new Failed('broken'); }
+    if (data.remark || !Array.isArray(data.elements)) throw new Failed('slow');
+    return data.elements;
+  } catch (error) {
+    if (error instanceof Failed) throw error;
+    throw new Failed(slow ? 'slow' : 'unreachable');
+  } finally { clearTimeout(timer); }
+}
+
+/** Asks servers in turn, overlapping when one is slow. The first full answer wins. */
+function race(body: string, signal: AbortSignal, progress: (m: string) => void): Promise<{ elements: OsmElement[]; server: string }> {
+  return new Promise((ok, no) => {
+    const running = new Set<AbortController>(), reasons: Reason[] = [];
+    let next = 0, most = 0, settled = false, hedge: ReturnType<typeof setTimeout> | undefined;
+    const finish = (then: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hedge);
+      signal.removeEventListener('abort', cancel);
+      for (const other of running) other.abort();
+      then();
+    };
+    const cancel = () => finish(() => no(new RouteError('cancelled', 'Cancelled')));
+    const start = () => {
+      clearTimeout(hedge);
+      if (settled || next >= SERVERS.length) return;
+      const server = SERVERS[next++], abort = new AbortController();
+      if (next > 1) progress('Trying another map server');
+      running.add(abort);
+      let started = false;
+      hedge = setTimeout(start, TIMING.hedge);
+      ask(server, body, abort, (bytes) => {
+        if (settled) return;
+        if (!started) { started = true; clearTimeout(hedge); }
+        if (bytes > most) { most = bytes; progress(`Downloading the map, ${(bytes / 1e6).toFixed(1)} MB`); }
+      }).then(
+        (elements) => { running.delete(abort); finish(() => ok({ elements, server })); },
+        (error: Failed) => {
+          running.delete(abort);
+          reasons.push(error.reason);
+          if (next < SERVERS.length) start();
+          else if (!running.size) finish(() => no(new Failed((['busy', 'slow', 'unreachable', 'broken'] as const).find((r) => reasons.includes(r))!)));
+        },
+      );
+    };
+    if (signal.aborted) return cancel();
+    signal.addEventListener('abort', cancel);
+    start();
+  });
 }
 
 export async function download(center: LL, radius: number, signal: AbortSignal, progress: (m: string) => void): Promise<Extract> {
-  let reason = '';
-  for (const server of SERVERS) {
-    const timer = AbortSignal.timeout(TIMEOUT_MS);
+  const body = query(center, radius);
+  for (let attempt = 0; ; attempt++) {
     try {
-      progress(reason ? 'First map server is busy, trying another' : 'Downloading the map around your start');
-      const response = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: query(center, radius) }), signal: AbortSignal.any([signal, timer]) });
-      if (!response.ok) { reason = response.status === 429 || response.status === 504 ? 'The free map servers are busy.' : `The map server answered ${response.status}.`; continue; }
-      const data = JSON.parse(await read(response, (n) => progress(`Downloading the map, ${(n / 1e6).toFixed(1)} MB`))) as { remark?: string; elements?: OsmElement[] };
-      // Overpass reports timeouts inside an otherwise successful, partial answer.
-      if (data.remark) { reason = 'The map server ran out of time.'; continue; }
-      return toExtract(data.elements ?? [], { id: `${center[0].toFixed(4)},${center[1].toFixed(4)},${Math.round(radius)}`, center, radius, source: new URL(server).host });
+      progress('Downloading the map around your start');
+      const { elements, server } = await race(body, signal, progress);
+      return toExtract(elements, { id: `${center[0].toFixed(4)},${center[1].toFixed(4)},${Math.round(radius)}`, center, radius, source: new URL(server).host });
     } catch (error) {
+      if (!(error instanceof Failed)) throw error;
+      if (attempt || error.reason !== 'busy') throw new RouteError('network', REASONS[error.reason]);
+      progress('Map servers are full, trying once more');
+      await new Promise((ok) => setTimeout(ok, TIMING.retry));
       if (signal.aborted) throw new RouteError('cancelled', 'Cancelled');
-      reason = timer.aborted ? 'The map server took too long.' : 'The map server could not be reached.';
-      void error;
     }
   }
-  throw new RouteError('network', `${reason} Check your connection and try again in a minute.`);
 }
