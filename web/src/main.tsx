@@ -64,7 +64,14 @@ function Menu({ close }: { close(): void }) {
         ) : areas && <p class="hint">None yet.</p>}
         <FileButton label="Add an Overpass map file" accept=".json,application/json" onFile={(f) => void app.importArea(f)} />
       </section>
-      <footer>Map data from OpenStreetMap contributors. Your start is sent to OpenStreetMap’s Overpass service to download paths, searches go to Photon, and the map picture comes from OpenFreeMap. Routing happens in this browser.</footer>
+      <footer>
+        {!app.home.value
+          ? 'Routes are worked out in this browser. Your start is sent to OpenStreetMap’s Overpass service to download paths.'
+          : app.home.value.maps.length
+            ? `Routes are worked out on your ParkLoop server. It has its own maps of ${app.home.value.maps.map((m) => `${m.name} (${new Date(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })})`).join(', ')}. For other places it downloads paths from OpenStreetMap’s Overpass service once, then keeps them.`
+            : 'Routes are worked out on your ParkLoop server. It downloads paths from OpenStreetMap’s Overpass service once per area, then keeps them.'}
+        {' '}Searches go to Photon, and the map picture comes from OpenFreeMap. Map data from OpenStreetMap contributors.
+      </footer>
     </dialog>
   );
 }

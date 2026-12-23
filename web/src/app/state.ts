@@ -1,7 +1,8 @@
 import { batch, computed, effect, signal, type Signal } from '@preact/signals';
 import type { Alternative, LL, Preference, Profile, Pt } from '../engine/types.ts';
 import { RouteError } from '../engine/types.ts';
-import { call } from '../engine/client.ts';
+import { call, server, type ServerInfo } from '../engine/client.ts';
+import { reachFor } from '../engine/overpass.ts';
 import { compare } from '../engine/generate.ts';
 import { dist, lineLength } from '../engine/geo.ts';
 import { readGpx, writeGpx, type Gpx } from '../engine/gpx.ts';
@@ -60,6 +61,10 @@ export const coords = ([lat, lon]: LL) => `${lat.toFixed(4)}, ${lon.toFixed(4)}`
 export const km = (m: number, digits = 2) => (m / 1000).toFixed(digits);
 export const metres = (m: number) => (m >= 1000 ? `${km(m)} km` : `${Math.round(m)} m`);
 
+/** The server doing the routing, when there is one. */
+export const home = signal<ServerInfo | null>(null);
+void server().then((s) => (home.value = s));
+
 // ---- Planning ----
 
 const samePlace = (a: LL, b: LL) => dist(a, b) < 15;
@@ -108,6 +113,8 @@ export async function findLoops() {
   try {
     const found = await result;
     if (mine !== run) return;
+    // The server had the map, so fetch a copy for running this again offline.
+    if (await server()) void call('keep', { center: from.at, radius: reachFor(targetKm.value * 1000) }).result.catch(() => {});
     batch(() => { alternatives.value = found; selectedId.value = found[0].id; frame.value = { points: found.flatMap((a) => a.points) }; });
   } catch (e) {
     if (mine !== run || wasCancelled(e)) return;

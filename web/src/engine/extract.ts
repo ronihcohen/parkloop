@@ -5,6 +5,10 @@ const LEISURE = new Set(['park', 'garden', 'nature_reserve']);
 const LANDUSE = new Set(['forest', 'recreation_ground', 'grass', 'village_green', 'meadow']);
 const NATURAL = new Set(['wood', 'grassland', 'heath', 'scrub']);
 
+/** Road and path types worth loading. */
+export const HIGHWAYS = ['footway', 'pedestrian', 'path', 'steps', 'cycleway', 'primary', 'primary_link', 'secondary', 'secondary_link',
+  'tertiary', 'tertiary_link', 'residential', 'unclassified', 'service', 'living_street'];
+
 export const isGreen = (t: Tags) => LEISURE.has(t.leisure) || LANDUSE.has(t.landuse) || NATURAL.has(t.natural);
 
 const KEEP = /^(highway|motorroad|construction|crossing|motor_vehicle|motorcar|oneway:foot|name|name:en)$|^(foot|access|sidewalk)/;

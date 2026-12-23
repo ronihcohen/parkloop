@@ -63,7 +63,7 @@ test('the message names the real problem', async () => {
   await assert.rejects(get(), says(/full right now/));
   assert.equal(asked.length, 6); // a full house is worth one more try
   serve({ z: down, lz4: down, overpass: down });
-  await assert.rejects(get(), says(/Check your connection/));
+  await assert.rejects(get(), says(/could not be reached/));
   serve({ z: html, lz4: html, overpass: html });
   await assert.rejects(get(), says(/fault/));
 });

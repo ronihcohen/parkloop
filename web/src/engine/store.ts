@@ -1,6 +1,6 @@
 /** Downloaded maps, kept in this browser so an area works offline later. */
 import type { Extract, LL } from './types.ts';
-import { haversine } from './geo.ts';
+import { covers } from './jobs.ts';
 
 export interface AreaInfo { id: string; center: LL; radius: number; fetchedAt: number; source: string; paths: number }
 
@@ -20,9 +20,6 @@ const infos = async () => wrap((await open()).transaction('info').objectStore('i
 export async function listAreas(): Promise<AreaInfo[]> {
   try { return (await infos()).sort((a, b) => b.fetchedAt - a.fetchedAt); } catch { return []; }
 }
-
-const covers = (a: { center: LL; radius: number }, center: LL, radius: number) =>
-  haversine(...a.center, ...center) + radius <= a.radius + 0.1;
 
 let current: Extract | null = null;
 

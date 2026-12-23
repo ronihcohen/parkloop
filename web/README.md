@@ -4,18 +4,36 @@ The ParkLoop route planner as a web app, for desktop and phone. Pick a start and
 a distance, compare up to three loops that repeat no path, and export GPX. Or
 draw a route by hand.
 
-There is no server. The routing engine is a TypeScript port of the Python one in
-`../parkloop`, running in a Web Worker in the browser.
+The routing engine is a TypeScript port of the Python one in `../parkloop`. It
+runs on a small Node server, and also in the browser when that server cannot be
+reached or the app is hosted as plain files.
 
 ```sh
 npm install
 npm run dev        # development
-npm test           # engine and drawing tests (Node 22.18 or newer)
-npm run build      # static site in dist/, works from any folder
-npm run preview    # serve the build
+npm test           # engine, drawing and server tests
+npm run build      # the app, in dist/
+npm run map        # download the server's own map (Israel by default)
+npm start          # app and routing on http://127.0.0.1:8150 (HOST, PORT)
 ```
 
-Location and offline use need HTTPS or localhost.
+Needs Node 24. Location and offline use need HTTPS or localhost. The server has
+no login: keep it on localhost or a private network.
+
+## Where maps come from
+
+For each request the server looks in this order:
+
+1. **Its own regions**, in `data/maps`. No outside service is involved.
+2. **Areas it downloaded before**, in `data/areas` (the last 30).
+3. **Overpass**, the public OpenStreetMap service. Needed once per new area.
+
+Add a region with its name from [Geofabrik](https://download.geofabrik.de), for
+example `npm run map -- europe/germany/berlin`. Building takes about eight times
+the download size in memory, so regions over 250 MB are refused. `npm run map`
+alone refreshes every region. The running server picks up new files by itself.
+
+After a search, the browser keeps a copy of that area for offline use.
 
 ## Same rules as the desktop engine
 
@@ -41,12 +59,11 @@ loops, within the same 5% distance and no-repeat limits.
 
 | Service | Used for | What it receives |
 | --- | --- | --- |
-| Overpass (both overpass-api.de machines, then private.coffee) | Paths and green areas | The start, or the middle of a drawn route |
+| Overpass (both overpass-api.de machines, then private.coffee) | Paths and green areas | The start, or the middle of a drawn route, outside the server's regions |
 | OpenFreeMap | Map tiles | The area on screen |
 | Photon | Place search | The search text and a position rounded to 0.1° |
 
-The last 12 downloaded areas stay in the browser (IndexedDB) and are reused
-offline. These are free shared services; use your own before sending them heavy
+These are free shared services; use your own before sending them heavy
 traffic. Map data © OpenStreetMap contributors, ODbL, including `test/fixtures`.
 
 Checks are based on map tags. They are not a judgement of conditions on the ground.

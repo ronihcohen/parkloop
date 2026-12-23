@@ -31,7 +31,7 @@ async function networkFirst(name, request) {
 }
 self.addEventListener('fetch', (e) => {
   const { request } = e, url = new URL(request.url);
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || (url.origin === location.origin && url.pathname.includes('/api/'))) return;
   if (url.origin === location.origin) e.respondWith(url.pathname.includes('/assets/') ? cacheFirst(APP, request) : networkFirst(APP, request));
   else if (url.host === 'tiles.openfreemap.org') e.respondWith(url.pathname === '/planet' ? networkFirst(TILES, request)
     : cacheFirst(TILES, request, (cache) => { if (Math.random() < 0.02) void trim(cache); }));

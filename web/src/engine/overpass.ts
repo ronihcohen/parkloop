@@ -1,13 +1,16 @@
 /** Downloads map extracts from public Overpass servers. */
 import type { Extract, LL } from './types.ts';
 import { RouteError } from './types.ts';
-import { toExtract, type OsmElement } from './extract.ts';
+import { HIGHWAYS, toExtract, type OsmElement } from './extract.ts';
 
 /**
  * overpass-api.de sends each request to one of two machines, z or lz4, and
  * either can be full while the other is idle. Naming them gives real fallbacks.
  */
 const SERVERS = ['https://z.overpass-api.de', 'https://lz4.overpass-api.de', 'https://overpass.private.coffee'];
+
+/** Extra request headers, set by the server. */
+export const REQUEST: { headers: Record<string, string> } = { headers: {} };
 
 export const TIMING = {
   /** Ask the next server too when one has sent nothing for this long. */
@@ -31,7 +34,7 @@ export function query([lat, lon]: LL, radius: number): string {
   const near = `(around:${Math.ceil(radius)},${lat.toFixed(6)},${lon.toFixed(6)})`;
   const green = ['[leisure~"^(park|garden|nature_reserve)$"]', '[landuse~"^(forest|recreation_ground|grass|village_green|meadow)$"]', '[natural~"^(wood|grassland|heath|scrub)$"]'];
   return `[out:json][timeout:50];(${green.map((f) => `way${f}${near};relation${f}${near};`).join('')}`
-    + `way[highway~"^(footway|pedestrian|path|steps|cycleway|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|service|living_street)$"]${near};);out geom;`;
+    + `way[highway~"^(${HIGHWAYS.join('|')})$"]${near};);out geom;`;
 }
 
 type Reason = 'busy' | 'slow' | 'broken' | 'unreachable';
@@ -39,7 +42,7 @@ const REASONS: Record<Reason, string> = {
   busy: 'The free OpenStreetMap servers are full right now. Try again in a minute.',
   slow: 'The map servers are answering too slowly right now. Try again in a minute, or choose a shorter distance.',
   broken: 'The map servers have a fault right now. Try again in a few minutes.',
-  unreachable: 'The map servers could not be reached. Check your connection and try again.',
+  unreachable: 'The public map servers could not be reached. Check the connection, or try again later.',
 };
 class Failed extends Error {
   reason: Reason;
@@ -52,7 +55,7 @@ async function ask(server: string, body: string, abort: AbortController, onBytes
   const allow = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => { slow = true; abort.abort(); }, ms); };
   try {
     allow(TIMING.first);
-    const response = await fetch(`${server}/api/interpreter`, { method: 'POST', body: new URLSearchParams({ data: body }), signal: abort.signal });
+    const response = await fetch(`${server}/api/interpreter`, { method: 'POST', headers: REQUEST.headers, body: new URLSearchParams({ data: body }), signal: abort.signal });
     if (!response.ok) throw new Failed([429, 502, 503, 504].includes(response.status) ? 'busy' : 'broken');
     const decoder = new TextDecoder();
     let text = '';
