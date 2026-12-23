@@ -185,3 +185,18 @@ test('a stray path fragment near a click does not trap the route', () => {
   close(path[0][0], 0, 1e-9);
   close(lineLength(path), 423, 5);
 });
+
+test('a full marathon fits in a small street grid, close to 42.2 km and without repeats', async () => {
+  // 31 by 31 streets, 100 m apart: 186 km of street, but its outer ring is only 12 km.
+  const size = 31, id = (r: number, c: number) => r * size + c + 1;
+  const at = (r: number, c: number): LL => [32 + r * 0.0009, 34.8 + c * 0.00106];
+  const line = (way: number, cells: [number, number][]) => ({
+    type: 'way', id: way, tags: { highway: 'footway' },
+    nodes: cells.map(([r, c]) => id(r, c)), geometry: cells.map(([r, c]) => ({ lat: at(r, c)[0], lon: at(r, c)[1] })),
+  });
+  const all = [...Array(size).keys()];
+  const els = all.flatMap((k) => [line(1000 + k, all.map((c) => [k, c])), line(2000 + k, all.map((r) => [r, k]))]);
+  const [a] = await generate(build(els), at(15, 15), 42_200, 'any', noCtx, undefined, { count: 1 });
+  assert.ok(Math.abs(a.profile.length - 42_200) < 42_200 * 0.02, `${a.profile.length}`);
+  assert.equal(hasRepeat(a.points), false);
+});

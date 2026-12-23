@@ -1,5 +1,6 @@
 import type { Alternative, Preference, Profile } from '../engine/types.ts';
 import { dist } from '../engine/geo.ts';
+import { MAX_KM, MIN_KM } from '../engine/generate.ts';
 import { isClosed } from './draw.ts';
 import { Icon } from './icons.tsx';
 import { Bands, Lane, Outline } from './lane.tsx';
@@ -11,21 +12,30 @@ const PREFERENCES: { id: Preference; label: string; about: string }[] = [
   { id: 'strict', label: 'Only parks', about: 'Never leaves mapped green areas. The start must be inside one.' },
   { id: 'any', label: 'Anywhere', about: 'Any walkable paths and streets, green or not.' },
 ];
-const PRESETS = [3, 5, 10, 21.1];
+const PRESETS: [number, string][] = [[3, '3K'], [5, '5K'], [10, '10K'], [21.1, 'Half'], [MAX_KM, 'Full']];
+/** The slider moves in half kilometres; its far end is the full marathon. */
+const SLIDER_MAX = Math.floor(MAX_KM);
 
 export function PlanSetup() {
   const km = app.targetKm.value, busy = app.job.value, error = app.planError.value;
-  const pick = (v: number) => { if (Number.isFinite(v)) app.targetKm.value = Math.min(30, Math.max(1, Math.round(v * 10) / 10)); };
+  const pick = (v: number) => { if (Number.isFinite(v)) app.targetKm.value = Math.min(MAX_KM, Math.max(MIN_KM, Math.round(v * 10) / 10)); };
   return (
     <>
       <StartPicker />
       <section class="field" aria-labelledby="distance-title">
         <h2 id="distance-title">Distance</h2>
-        <div class="distance">
-          <label class="big"><input id="km" type="number" inputMode="decimal" min={1} max={30} step={0.5} value={km} aria-label="Distance in kilometres" onChange={(e) => { pick(e.currentTarget.valueAsNumber); e.currentTarget.value = String(app.targetKm.value); }} style={{ width: `${String(km).replace('.', '').length + (km % 1 ? 0.5 : 0)}ch` }} /><span>km</span></label>
-          <div class="presets">{PRESETS.map((p) => <button type="button" key={p} class="chip" aria-pressed={km === p} onClick={() => pick(p)}>{p === 21.1 ? 'Half' : `${p}K`}</button>)}</div>
-        </div>
-        <input class="slider" type="range" min={1} max={30} step={0.5} value={km} aria-label="Distance slider" style={{ '--at': `${((km - 1) / 29) * 100}%` }} onInput={(e) => pick(e.currentTarget.valueAsNumber)} />
+        <label class="big">
+          {/* The hidden copy sets the width, so every browser fits the digits exactly. */}
+          <span class="fit"><span aria-hidden="true">{km}</span>
+            <input id="km" type="text" inputMode="decimal" autocomplete="off" value={km} aria-label={`Distance in kilometres, ${MIN_KM} to ${MAX_KM}`} onFocus={(e) => e.currentTarget.select()}
+              onInput={(e) => (e.currentTarget.previousElementSibling!.textContent = e.currentTarget.value || '0')}
+              onChange={(e) => { pick(parseFloat(e.currentTarget.value.replace(',', '.'))); e.currentTarget.value = e.currentTarget.previousElementSibling!.textContent = String(app.targetKm.value); }}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+          </span>
+          <span class="unit">km</span>
+        </label>
+        <input class="slider" type="range" min={MIN_KM} max={SLIDER_MAX} step={0.5} value={Math.min(km, SLIDER_MAX)} aria-label="Distance slider" aria-valuetext={`${km} km`} style={{ '--at': `${((Math.min(km, SLIDER_MAX) - MIN_KM) / (SLIDER_MAX - MIN_KM)) * 100}%` }} onInput={(e) => { const v = e.currentTarget.valueAsNumber; pick(v >= SLIDER_MAX ? MAX_KM : v); }} />
+        <div class="presets">{PRESETS.map(([v, label]) => <button type="button" key={v} class="chip" aria-pressed={km === v} onClick={() => pick(v)}>{label}</button>)}</div>
       </section>
       <fieldset class="field">
         <legend>Route</legend>

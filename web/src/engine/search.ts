@@ -6,7 +6,7 @@
  * Running out of budget is reported and never taken as proof that no loop exists.
  */
 import type { Ctx } from './types.ts';
-import { bearing, Heap, random, turnBetween } from './geo.ts';
+import { bearing, haversine, Heap, random, turnBetween } from './geo.ts';
 import type { LoopNet } from './graph.ts';
 import { hasRepeat, MAX_SHARED } from './quality.ts';
 
@@ -15,6 +15,9 @@ const TURN_DEGREES = 35;
 const TURN_WEIGHT = 0.008;
 const GREEN_WEIGHT = 0.8;
 const LENGTH_WEIGHT = 0.15;
+/** From here on, loops have too many junctions to grow one by one; rings of waypoints find them instead. */
+export const LONG_M = 15_000;
+const RINGS = 24, DETOURS = 60, ENOUGH = 8;
 
 export interface Limits { beam: number; expansions: number; depth: number; pairs: number }
 export const DEFAULT_LIMITS: Limits = { beam: 500, expansions: 300_000, depth: 256, pairs: 80 };
@@ -142,6 +145,11 @@ export async function findLoop(
     }
   }
 
+  // Long loops collect turns with every kilometre, so count them per distance and hold the length closer.
+  const long = target >= LONG_M;
+  const turnWeight = long ? TURN_WEIGHT * 10_000 / target : TURN_WEIGHT;
+  const lengthWeight = long ? 4 : LENGTH_WEIGHT;
+
   let best: Loop | null = null;
   let incomplete = false;
 
@@ -153,7 +161,7 @@ export async function findLoop(
         && (degree[path[i].from] !== 2 || path[i - 1].endWay !== path[i].startWay)) turns++;
     }
     const score = (preferGreen ? (1 - green / len) * GREEN_WEIGHT : 0)
-      + (Math.abs(len - target) / target) * LENGTH_WEIGHT + turns * TURN_WEIGHT;
+      + (Math.abs(len - target) / target) * lengthWeight + turns * turnWeight;
     if (best && score >= best.score) return;
     const nodes = [root], edges: number[] = [];
     for (const arc of path) { for (let i = 1; i < arc.nodes.length; i++) nodes.push(arc.nodes[i]); for (const e of arc.edges) edges.push(e); }
@@ -171,7 +179,9 @@ export async function findLoop(
   /** Cheapest chains from `from`, stopping at `to` when given. Heads home with A*. */
   const explore = (from: number, to: number | null, penalty: number, blocked: Set<number> | null) => {
     const d = new Map([[from, 0]]), via = new Map<number, Arc>();
-    const guide = to === root ? (n: number) => home.get(n) ?? Infinity : () => 0;
+    const guide = to === root ? (n: number) => home.get(n) ?? Infinity
+      : to === null ? () => 0
+        : (n: number) => haversine(g.lat[n], g.lon[n], g.lat[to], g.lon[to]) * 0.99;
     heap.clear();
     heap.push(guide(from), from);
     const done = new Set<number>();
@@ -201,7 +211,7 @@ export async function findLoop(
   for (const [n, d] of physical) if (d < target * 0.55) for (const arc of arcs.get(n) ?? []) anchors.push(arc);
   if (anchors.length) for (const penalty of preferGreen ? [0.5, 2, 5] : [0]) {
     const { via } = explore(root, null, penalty, null);
-    for (let i = 0; i < limits.pairs; i++) {
+    for (let i = 0; i < (long ? limits.pairs / 4 : limits.pairs); i++) {
       await ctx.tick();
       const wanted = target * (0.2 + 0.3 * rng());
       let anchor = anchors[0], gap = Infinity;
@@ -221,6 +231,92 @@ export async function findLoop(
       for (const arc of path) { len += arc.len; green += arc.green; }
       if (len >= min && len <= max) consider(path, len, green);
     }
+  }
+
+  // Long loops: route around a ring of waypoints, then resize the ring until the length fits.
+  if (long) {
+    const spots = [...arcs.keys()].filter((n) => physical.has(n) && home.has(n));
+    const lat0 = g.lat[root], lon0 = g.lon[root], perLat = 111_195, perLon = perLat * Math.cos(lat0 * Math.PI / 180);
+    const closest = (x: number, y: number) => {
+      let at = root, gap = Infinity;
+      for (const n of spots) {
+        const dx = (g.lon[n] - lon0) * perLon - x, dy = (g.lat[n] - lat0) * perLat - y, d = dx * dx + dy * dy;
+        if (d < gap) { gap = d; at = n; }
+      }
+      return at;
+    };
+    const apart = (a: number, b: number) => haversine(g.lat[a], g.lon[a], g.lat[b], g.lon[b]);
+    /** Where a town runs out of room for a bigger ring, detours through its unused streets add the rest. */
+    const stretch = async (path: Arc[], penalty: number) => {
+      const used = new Set(path.map((a) => a.chain));
+      let len = path.reduce((sum, a) => sum + a.len, 0);
+      for (let i = 0; i < DETOURS && target - len > target * 0.005; i++) {
+        await ctx.tick();
+        const at = Math.floor(rng() * path.length), cut = path.slice(at, at + 1 + Math.floor(rng() * 6));
+        const a = cut[0].from, b = cut[cut.length - 1].to, old = cut.reduce((sum, arc) => sum + arc.len, 0);
+        const wanted = (target - len) * (i % 2 ? 1 : 0.4) + old;
+        let via = root, gap = Infinity;
+        for (let j = 0; j < 40; j++) {
+          const n = spots[Math.floor(rng() * spots.length)], miss = Math.abs((apart(a, n) + apart(n, b)) * 1.3 - wanted);
+          if (miss < gap && n !== a && n !== b) { gap = miss; via = n; }
+        }
+        for (const arc of cut) used.delete(arc.chain);
+        const detour: Arc[] = [];
+        for (const [from, to] of [[a, via], [via, b]]) {
+          const leg = from === to ? null : trace(explore(from, to, penalty, used).via, from, to);
+          if (!leg) { detour.length = 0; break; }
+          for (const arc of leg) { detour.push(arc); used.add(arc.chain); }
+        }
+        const longer = detour.reduce((sum, arc) => sum + arc.len, 0) - old;
+        if (detour.length && longer > 0 && len + longer <= target * 1.005) { path.splice(at, cut.length, ...detour); len += longer; }
+        else { for (const arc of detour) used.delete(arc.chain); for (const arc of cut) used.add(arc.chain); }
+      }
+      return path;
+    };
+    let fitting = 0;
+    const offer = (path: Arc[]) => {
+      let len = 0, green = 0;
+      for (const arc of path) { len += arc.len; green += arc.green; }
+      if (Math.abs(len - target) < target * 0.01) fitting++;
+      if (len >= min && len <= max) consider(path, len, green);
+    };
+    const turned = rng() * 2 * Math.PI;
+    for (let ring = 0; ring < RINGS && !(best && fitting >= ENOUGH); ring++) {
+      ctx.progress?.(`Trying wide loops, ${ring + 1} of ${RINGS}`);
+      const heading = turned + (ring / RINGS) * 2 * Math.PI * 5, corners = 3 + (ring % 3), side = ring % 2 ? 1 : -1;
+      const penalty = preferGreen ? [0.5, 2, 5][Math.floor(ring / 3) % 3] : 0;
+      let radius = target / (2 * Math.PI * 1.3), longest: Arc[] = [], reached = 0;
+      for (let fit = 0; fit < 6; fit++) {
+        await ctx.tick();
+        const stops: number[] = [];
+        for (let c = 1; c < corners; c++) {
+          const a = heading + Math.PI + side * (c / corners) * 2 * Math.PI;
+          const n = closest(radius * (Math.cos(heading) + Math.cos(a)), radius * (Math.sin(heading) + Math.sin(a)));
+          if (n !== root && !stops.includes(n)) stops.push(n);
+        }
+        if (stops.length < 2) break;
+        const path: Arc[] = [], used = new Set<number>();
+        let from = root, whole = true;
+        for (const to of [...stops, root]) {
+          const leg = trace(explore(from, to, penalty, used).via, from, to);
+          if (!leg) { whole = false; break; }
+          for (const arc of leg) { path.push(arc); used.add(arc.chain); }
+          from = to;
+        }
+        if (!whole) { radius *= 0.93; continue; }
+        const len = path.reduce((sum, arc) => sum + arc.len, 0);
+        offer(path);
+        const stuck = Math.abs(len - reached) < target * 0.005;
+        if (len <= target && len > reached) { longest = path; reached = len; }
+        if (stuck || Math.abs(len - target) < target * 0.005) break;
+        radius *= Math.min(1.5, Math.max(0.6, target / len));
+      }
+      if (reached > target * 0.25 && target - reached > target * 0.005) offer(await stretch(longest, penalty));
+    }
+    // Growing step by step is only worth trying where chains are long enough to get there.
+    let total = 0, count = 0;
+    for (const list of arcs.values()) for (const arc of list) { total += arc.len; count++; }
+    if (best || (total / count) * limits.depth < target) return { loop: best, incomplete: true, expanded: 0 };
   }
 
   // Then grow whole loops chain by chain, keeping a varied set of prefixes.

@@ -4,11 +4,11 @@ import { RouteError } from './types.ts';
 import { haversine, validLL } from './geo.ts';
 import { LoopNet, type Graph } from './graph.ts';
 import { Level } from './safety.ts';
-import { findLoop, TOLERANCE, type Limits } from './search.ts';
+import { findLoop, LONG_M, TOLERANCE, type Limits } from './search.ts';
 import { hasRepeat, sharedFraction, MAX_SHARED } from './quality.ts';
 import { profileOf } from './audit.ts';
 
-export const MIN_KM = 1, MAX_KM = 30;
+export const MIN_KM = 1, MAX_KM = 42.2;
 /** How far the start may move to reach a mapped path. */
 export const SNAP_M = 80;
 
@@ -29,6 +29,8 @@ export async function generate(
     throw new RouteError('start-outside', 'This start is outside every mapped park. Move it into one, or choose “Mostly parks”.');
 
   const count = opts.count ?? 3;
+  // Next to a long loop, starts a few metres apart are all the same.
+  const starts = targetM >= LONG_M ? 2 : 8;
   const found: Alternative[] = [], offered: Set<number>[] = [];
   let failure: RouteError | null = null;
 
@@ -54,8 +56,8 @@ export async function generate(
     }
 
     for (let attempt = 0; attempt < 4 && found.length < count; attempt++) {
-      let incomplete = roots.length > 8, hit = false;
-      for (const [offset, root] of roots.slice(0, 8)) {
+      let incomplete = roots.length > starts, hit = false;
+      for (const [offset, root] of roots.slice(0, starts)) {
         await ctx.tick();
         const { loop, incomplete: partial } = await findLoop(net, root, targetM, { preferGreen: preference !== 'any', seed: attempt, offered, ctx, limits: opts.limits });
         incomplete ||= partial;
