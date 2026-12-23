@@ -200,3 +200,9 @@ test('a full marathon fits in a small street grid, close to 42.2 km and without 
   assert.ok(Math.abs(a.profile.length - 42_200) < 42_200 * 0.02, `${a.profile.length}`);
   assert.equal(hasRepeat(a.points), false);
 });
+
+test('a pin on a big lawn still reaches the paths around it', async () => {
+  const g = build([way(1, [0, 1, 2, 3, 0], square)], [0, 0]);
+  const [a] = await generate(g, [0.0012, 0.0012], 4000, 'any', noCtx); // 189 m from the nearest corner
+  assert.ok(a.startOffsetM > 80 && a.startOffsetM < 250, `${a.startOffsetM}`);
+});

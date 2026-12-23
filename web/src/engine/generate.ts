@@ -9,8 +9,8 @@ import { hasRepeat, sharedFraction, MAX_SHARED } from './quality.ts';
 import { profileOf } from './audit.ts';
 
 export const MIN_KM = 1, MAX_KM = 42.2;
-/** How far the start may move to reach a mapped path. */
-export const SNAP_M = 80;
+/** How far the start may move to reach a mapped path; the wider step is for pins on big lawns. */
+export const SNAP_M = 80, SNAP_WIDE_M = 250;
 
 const nets = new WeakMap<Graph, Map<string, LoopNet>>();
 export function netFor(g: Graph, level: Level, greenOnly: boolean): LoopNet {
@@ -42,16 +42,17 @@ export async function generate(
     const near: [number, number][] = [];
     for (let n = 0; n < g.nodeCount; n++) if (net.degree[n]) {
       const d = haversine(start[0], start[1], g.lat[n], g.lon[n]);
-      if (d <= SNAP_M) near.push([d, n]);
+      if (d <= SNAP_WIDE_M) near.push([d, n]);
     }
     near.sort((p, q) => p[0] - q[0]);
     let largest = 0;
     for (const [, n] of near) largest = Math.max(largest, net.capacity[n]);
-    const roots = near.filter(([, n]) => net.capacity[n] >= targetM * (1 - TOLERANCE));
+    const fit = near.filter(([, n]) => net.capacity[n] >= targetM * (1 - TOLERANCE));
+    const close = fit.filter(([d]) => d <= SNAP_M), roots = close.length ? close : fit;
     if (!roots.length) {
       failure = new RouteError('too-small', near.length
         ? `Paths that can form a loop here add up to ${(largest / 1000).toFixed(1)} km, too short for ${targetM / 1000} km without repeating. Try a shorter distance or another start.`
-        : `No path that can form a loop within ${SNAP_M} m of this start.`, nearestStart(g, net, start, targetM));
+        : `No path that can form a loop within ${SNAP_WIDE_M} m of this start.`, nearestStart(g, net, start, targetM));
       continue;
     }
 

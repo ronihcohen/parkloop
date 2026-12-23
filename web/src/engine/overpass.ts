@@ -1,7 +1,8 @@
 /** Downloads map extracts from public Overpass servers. */
 import type { Extract, LL } from './types.ts';
 import { RouteError } from './types.ts';
-import { HIGHWAYS, toExtract, type OsmElement } from './extract.ts';
+import { HIGHWAYS, Packer } from './extract.ts';
+import { ElementReader } from './stream.ts';
 
 /**
  * overpass-api.de sends each request to one of two machines, z or lz4, and
@@ -50,32 +51,29 @@ class Failed extends Error {
 }
 
 /** One request to one server. Reports bytes as they arrive. */
-async function ask(server: string, body: string, abort: AbortController, onBytes: (n: number) => void): Promise<OsmElement[]> {
+async function ask(server: string, body: string, abort: AbortController, onBytes: (n: number) => void): Promise<Packer> {
   let timer: ReturnType<typeof setTimeout> | undefined, slow = false;
   const allow = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => { slow = true; abort.abort(); }, ms); };
   try {
     allow(TIMING.first);
     const response = await fetch(`${server}/api/interpreter`, { method: 'POST', headers: REQUEST.headers, body: new URLSearchParams({ data: body }), signal: abort.signal });
     if (!response.ok) throw new Failed([429, 502, 503, 504].includes(response.status) ? 'busy' : 'broken');
-    const decoder = new TextDecoder();
-    let text = '';
-    if (response.body) {
-      const reader = response.body.getReader();
-      for (let bytes = 0; ;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        allow(TIMING.stall);
-        text += decoder.decode(value, { stream: true });
-        onBytes((bytes += value.length));
-      }
-      text += decoder.decode();
-    } else text = await response.text();
     // A server in trouble can answer "200 OK" with an HTML page, or with a
     // partial map and a remark. Neither may pass for a map.
-    let data: { remark?: string; elements?: OsmElement[] };
-    try { data = JSON.parse(text); } catch { throw new Failed('broken'); }
-    if (data.remark || !Array.isArray(data.elements)) throw new Failed('slow');
-    return data.elements;
+    const packer = new Packer(), reader = new ElementReader((e) => packer.add(e));
+    const parse = <T>(work: () => T): T => { try { return work(); } catch { throw new Failed('broken'); } };
+    if (!response.body) throw new Failed('broken');
+    const stream = response.body.getReader();
+    for (let bytes = 0; ;) {
+      const { done, value } = await stream.read();
+      if (done) break;
+      allow(TIMING.stall);
+      parse(() => reader.push(value));
+      onBytes((bytes += value.length));
+    }
+    const rest = parse(() => reader.end());
+    if (rest.remark || !Array.isArray(rest.elements)) throw new Failed('slow');
+    return packer;
   } catch (error) {
     if (error instanceof Failed) throw error;
     throw new Failed(slow ? 'slow' : 'unreachable');
@@ -83,7 +81,7 @@ async function ask(server: string, body: string, abort: AbortController, onBytes
 }
 
 /** Asks servers in turn, overlapping when one is slow. The first full answer wins. */
-function race(body: string, signal: AbortSignal, progress: (m: string) => void): Promise<{ elements: OsmElement[]; server: string }> {
+function race(body: string, signal: AbortSignal, progress: (m: string) => void): Promise<{ packer: Packer; server: string }> {
   return new Promise((ok, no) => {
     const running = new Set<AbortController>(), reasons: Reason[] = [];
     let next = 0, most = 0, settled = false, hedge: ReturnType<typeof setTimeout> | undefined;
@@ -109,7 +107,7 @@ function race(body: string, signal: AbortSignal, progress: (m: string) => void):
         if (!started) { started = true; clearTimeout(hedge); }
         if (bytes > most) { most = bytes; progress(`Downloading the map, ${(bytes / 1e6).toFixed(1)} MB`); }
       }).then(
-        (elements) => { running.delete(abort); finish(() => ok({ elements, server })); },
+        (packer) => { running.delete(abort); finish(() => ok({ packer, server })); },
         (error: Failed) => {
           running.delete(abort);
           reasons.push(error.reason);
@@ -129,8 +127,8 @@ export async function download(center: LL, radius: number, signal: AbortSignal, 
   for (let attempt = 0; ; attempt++) {
     try {
       progress('Downloading the map around your start');
-      const { elements, server } = await race(body, signal, progress);
-      return toExtract(elements, { id: `${center[0].toFixed(4)},${center[1].toFixed(4)},${Math.round(radius)}`, center, radius, source: new URL(server).host });
+      const { packer, server } = await race(body, signal, progress);
+      return { id: `${center[0].toFixed(4)},${center[1].toFixed(4)},${Math.round(radius)}`, center, radius, source: new URL(server).host, fetchedAt: Date.now(), ways: packer.ways, greens: packer.greens };
     } catch (error) {
       if (!(error instanceof Failed)) throw error;
       if (attempt || error.reason !== 'busy') throw new RouteError('network', REASONS[error.reason]);

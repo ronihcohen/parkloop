@@ -55,11 +55,14 @@ export function assembleRings(lines: number[][]): number[][] {
   return rings;
 }
 
-export function toExtract(elements: OsmElement[], meta: { id: string; center: LL; radius: number; source: string; fetchedAt?: number }): Extract {
-  const ways: Way[] = [], greens: Green[] = [];
-  for (const el of elements) {
-    const tags = el.tags;
-    if (!tags) continue;
+/** Collects paths and green areas from elements, one at a time. */
+export class Packer {
+  readonly ways: Way[] = [];
+  readonly greens: Green[] = [];
+
+  add(el: OsmElement) {
+    const { ways, greens } = this, tags = el.tags;
+    if (!tags) return;
     if (el.type === 'way' && tags.highway) {
       const pts = flat(el.geometry);
       if (pts.length >= 4 && el.nodes && el.nodes.length * 2 === pts.length) {
@@ -68,7 +71,7 @@ export function toExtract(elements: OsmElement[], meta: { id: string; center: LL
         ways.push({ id: el.id ?? 0, nodes: el.nodes, pts, tags: kept });
       }
     }
-    if (!isGreen(tags)) continue;
+    if (!isGreen(tags)) return;
     if (el.type === 'way') {
       const ring = flat(el.geometry);
       if (closed(ring)) greens.push({ outer: [ring], inner: [] });
@@ -79,7 +82,12 @@ export function toExtract(elements: OsmElement[], meta: { id: string; center: LL
       if (outer.length) greens.push({ outer, inner: role('inner') });
     }
   }
-  return { ...meta, fetchedAt: meta.fetchedAt ?? Date.now(), ways, greens };
+}
+
+export function toExtract(elements: OsmElement[], meta: { id: string; center: LL; radius: number; source: string; fetchedAt?: number }): Extract {
+  const packer = new Packer();
+  for (const el of elements) packer.add(el);
+  return { ...meta, fetchedAt: meta.fetchedAt ?? Date.now(), ways: packer.ways, greens: packer.greens };
 }
 
 /** A box around everything in a map file that carries no centre of its own. */

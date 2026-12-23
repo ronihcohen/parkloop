@@ -2,6 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { download, TIMING } from '../src/engine/overpass.ts';
 import { RouteError } from '../src/engine/types.ts';
+import { ElementReader } from '../src/engine/stream.ts';
 
 Object.assign(TIMING, { hedge: 40, first: 300, stall: 60, retry: 10 });
 const real = globalThis.fetch;
@@ -72,4 +73,18 @@ test('stopping cancels at once', async () => {
   const abort = new AbortController();
   setTimeout(() => abort.abort(), 10);
   await assert.rejects(get(abort.signal), (e) => e instanceof RouteError && e.code === 'cancelled');
+});
+
+test('elements survive being cut anywhere, with braces and accents in names', () => {
+  const elements = [{ type: 'way', id: 1, tags: { name: 'a } ] " \\\\ {', other: 'Straße 東京 פארק' } }, { type: 'relation', members: [{ geometry: [{ lat: 1 }] }] }];
+  const bytes = new TextEncoder().encode(JSON.stringify({ osm3s: { note: '[x', list: [1, 2] }, elements, remark: 'end' }, null, 1));
+  for (let size = 1; size < 40; size++) {
+    const got: unknown[] = [], reader = new ElementReader((e) => got.push(e));
+    for (let i = 0; i < bytes.length; i += size) reader.push(bytes.slice(i, i + size));
+    assert.deepEqual(got, elements);
+    assert.deepEqual(reader.end(), { osm3s: { note: '[x', list: [1, 2] }, elements: [], remark: 'end' });
+  }
+  const cut = new ElementReader(() => {});
+  cut.push(bytes.slice(0, 200));
+  assert.throws(() => cut.end());
 });
