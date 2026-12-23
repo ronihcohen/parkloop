@@ -1,7 +1,7 @@
 # ParkLoop
 
 A GPX desktop editor for Linux, Windows and macOS, built with Python, Qt for
-Python and Shapely.
+Python and Shapely. A browser version for desktop and phone is in [`web/`](web/README.md).
 
 ## Run
 

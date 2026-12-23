@@ -1,0 +1,29 @@
+{
+  "name": "parkloop-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/sofia-sans": "^5.3.1",
+    "@fontsource-variable/sofia-sans-extra-condensed": "^5.3.1",
+    "@mapbox/mapbox-gl-rtl-text": "^0.3.0",
+    "@preact/signals": "^2.12.0",
+    "maplibre-gl": "^5.24.2",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^6.4.6"
+  }
+}
