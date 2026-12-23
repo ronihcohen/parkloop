@@ -8,6 +8,10 @@ The routing engine is a TypeScript port of the Python one in `../parkloop`. It
 runs on a small Node server, and also in the browser when that server cannot be
 reached or the app is hosted as plain files.
 
+**Live:** <https://ronihcohen.github.io/parkloop/>, plain files on GitHub Pages. There
+everything runs in the browser, and each new area is downloaded from Overpass.
+`.github/workflows/web.yml` tests and publishes it.
+
 ```sh
 npm install
 npm run dev        # development
@@ -42,7 +46,8 @@ and the repeat check are compared with the Python engine on a real map extract.
 `test/make_golden.py` regenerates that reference data.
 
 The loop search is the same method with a wider beam, so it returns different
-loops, within the same 5% distance and no-repeat limits.
+loops, within the same 5% distance and no-repeat limits. From 15 km up to a full
+marathon it routes around rings of waypoints instead.
 
 ## What differs from the desktop app
 
