@@ -206,3 +206,10 @@ test('a pin on a big lawn still reaches the paths around it', async () => {
   const [a] = await generate(g, [0.0012, 0.0012], 4000, 'any', noCtx); // 189 m from the nearest corner
   assert.ok(a.startOffsetM > 80 && a.startOffsetM < 250, `${a.startOffsetM}`);
 });
+
+test('a nearby street beats a checked path further away', async () => {
+  const shift = (n: number): LL => [square(n)[0] + 0.0012, square(n)[1] + 0.0012];
+  const g = build([way(1, [0, 1, 2, 3, 0], square), way(2, [10, 11, 12, 13, 10], (n) => shift(n - 10), { highway: 'residential' })], [0, 0]);
+  const [a] = await generate(g, shift(0), 4000, 'any', noCtx);
+  assert.ok(a.startOffsetM < 1, `${a.startOffsetM}`);
+});

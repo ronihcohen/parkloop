@@ -34,27 +34,29 @@ export async function generate(
   const found: Alternative[] = [], offered: Set<number>[] = [];
   let failure: RouteError | null = null;
 
-  for (const level of [Level.Verified, Level.Local]) {
-    if (found.length >= count) break;
+  // Reach further out only when nothing near the pin will do at either level.
+  let usable = false;
+  for (const [snap, level] of [[SNAP_M, Level.Verified], [SNAP_M, Level.Local], [SNAP_WIDE_M, Level.Verified], [SNAP_WIDE_M, Level.Local]] as const) {
+    if (found.length >= count || (snap === SNAP_WIDE_M && usable)) break;
     ctx.progress?.(level === Level.Verified ? 'Reading paths and sidewalks' : 'Adding local streets');
     await ctx.tick();
     const net = netFor(g, level, preference === 'strict');
     const near: [number, number][] = [];
     for (let n = 0; n < g.nodeCount; n++) if (net.degree[n]) {
       const d = haversine(start[0], start[1], g.lat[n], g.lon[n]);
-      if (d <= SNAP_WIDE_M) near.push([d, n]);
+      if (d <= snap) near.push([d, n]);
     }
     near.sort((p, q) => p[0] - q[0]);
     let largest = 0;
     for (const [, n] of near) largest = Math.max(largest, net.capacity[n]);
-    const fit = near.filter(([, n]) => net.capacity[n] >= targetM * (1 - TOLERANCE));
-    const close = fit.filter(([d]) => d <= SNAP_M), roots = close.length ? close : fit;
+    const roots = near.filter(([, n]) => net.capacity[n] >= targetM * (1 - TOLERANCE));
     if (!roots.length) {
       failure = new RouteError('too-small', near.length
         ? `Paths that can form a loop here add up to ${(largest / 1000).toFixed(1)} km, too short for ${targetM / 1000} km without repeating. Try a shorter distance or another start.`
         : `No path that can form a loop within ${SNAP_WIDE_M} m of this start.`, nearestStart(g, net, start, targetM));
       continue;
     }
+    if (snap === SNAP_M) usable = true;
 
     for (let attempt = 0; attempt < 4 && found.length < count; attempt++) {
       let incomplete = roots.length > starts, hit = false;
