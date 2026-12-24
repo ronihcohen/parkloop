@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test": "node --test test/*.test.ts",
     "start": "node server/main.ts",
+    "maps": "node server/maps.ts",
     "map": "node server/update-map.ts"
   },
   "dependencies": {

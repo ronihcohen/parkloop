@@ -2,9 +2,13 @@
 import { RouteError, type Extract } from './types.ts';
 import { createRunner, type Request } from './jobs.ts';
 import { coverageOf, toExtract } from './extract.ts';
+import { fromService, SERVICE } from './mapservice.ts';
 import { deleteArea, findArea, listAreas, saveArea } from './store.ts';
 
-const handle = createRunner((r) => self.postMessage(r), { find: findArea, save: saveArea }, {
+// Set when the app is built, for copies that are hosted without a server.
+SERVICE.url = import.meta.env.VITE_PARKLOOP_MAPS ?? '';
+
+const handle = createRunner((r) => self.postMessage(r), { find: findArea, save: saveArea, fetch: fromService }, {
   areas: () => listAreas(),
   async deleteArea(id) { await deleteArea(id); return listAreas(); },
   async keep({ center, radius }) {

@@ -134,6 +134,8 @@ class Region {
 
   get info() { const i = this.open(); return i && { name: i.name, date: i.date, paths: i.paths }; }
 
+  covers(center: LL, radius: number): boolean { const i = this.open(); return !!i && inside(i.border, center, radius); }
+
   around(center: LL, reach: number, margin = 0): Extract | null {
     const index = this.open();
     if (!index) return null;
@@ -170,6 +172,8 @@ export class Regions {
     return names.map((f) => this.open.get(f) ?? this.open.set(f, new Region(join(this.dir, f))).get(f)!);
   }
   get info() { return this.all().map((r) => r.info).filter((i) => i !== null); }
+  /** Whether some region holds this whole circle. */
+  covers(center: LL, radius: number): boolean { return this.all().some((r) => r.covers(center, radius)); }
   around(center: LL, reach: number, margin = 0): Extract | null {
     for (const r of this.all()) { const e = r.around(center, reach, margin); if (e) return e; }
     return null;

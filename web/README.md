@@ -39,6 +39,15 @@ alone refreshes every region. The running server picks up new files by itself.
 
 After a search, the browser keeps a copy of that area for offline use.
 
+### Map service for copies without a server
+
+`npm run maps` starts a second, much smaller server that only hands out areas of
+its own regions. It has no routing and downloads nothing on request, and it limits
+each visitor, so it can face the internet behind a proxy. Settings:
+`PARKLOOP_ORIGINS` (pages allowed to use it), `PARKLOOP_VISITOR_HEADER` (where the
+proxy puts the visitor's address), `PARKLOOP_LIMIT` (areas per ten minutes).
+Build the app with `VITE_PARKLOOP_MAPS=https://…` to ask it before Overpass.
+
 ## Same rules as the desktop engine
 
 Sidewalk and access rules, green-area coverage, bridge removal, the route audit

@@ -36,6 +36,8 @@ export interface MapSource {
   /** A map covering `reach`; up to `margin` more helps later requests reuse it. */
   find(center: LL, reach: number, margin: number): Promise<Extract | null>;
   save(e: Extract): Promise<void>;
+  /** Another place to download from first. */
+  fetch?(center: LL, reach: number, margin: number, signal: AbortSignal, progress: (m: string) => void): Promise<Extract | null>;
 }
 type Handlers = { [K in JobName]?: (input: Jobs[K]['in'], id: number) => Promise<Jobs[K]['out']> };
 
@@ -82,7 +84,12 @@ export function createRunner(post: (r: Reply) => void, source: MapSource, extra:
     if (!extract) {
       const abort = new AbortController();
       aborts.set(id, abort);
-      try { extract = await download(center, reach + margin, abort.signal, (message) => post({ id, type: 'progress', message })); } finally { aborts.delete(id); }
+      const progress = (message: string) => post({ id, type: 'progress', message });
+      try {
+        extract = (await source.fetch?.(center, reach, margin, abort.signal, progress)) ?? null;
+        if (abort.signal.aborted) throw new RouteError('cancelled', 'Cancelled');
+        extract ??= await download(center, reach + margin, abort.signal, progress);
+      } finally { aborts.delete(id); }
       if (extract.ways.length) await source.save(extract);
     }
     if (!extract.ways.length) throw new RouteError('no-map', 'OpenStreetMap has no walking paths mapped around here. Try another place.');
